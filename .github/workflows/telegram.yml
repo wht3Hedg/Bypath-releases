@@ -3,65 +3,133 @@ name: Release to Telegram
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег для проверки (пусто = последний релиз)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
 
 jobs:
   post:
     runs-on: ubuntu-latest
     steps:
-      - name: Post text and files to channel
+      - name: Post release to channel
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           RELEASE: ${{ toJSON(github.event.release) }}
+          TEST_TAG: ${{ github.event.inputs.tag || '' }}
         run: |
           python3 - <<'PY'
-          import json, os, subprocess, urllib.request
+          import html, json, os, re, subprocess, urllib.request
 
           token = os.environ["TG_BOT_TOKEN"]
           chat  = os.environ["TG_CHAT_ID"]
-          rel   = json.loads(os.environ["RELEASE"])
+          repo  = os.environ["REPO"]
+          gh    = os.environ["GH_TOKEN"]
           api   = f"https://api.telegram.org/bot{token}"
+          RULE  = "─" * 14
+          LIMIT = 50 * 1024 * 1024
 
-          tag   = rel["tag_name"]
-          title = (rel.get("name") or tag).strip()
-          body  = (rel.get("body") or "").strip()
-          url   = rel["html_url"]
+          rel = json.loads(os.environ.get("RELEASE") or "null")
+          if not rel:
+              tag  = (os.environ.get("TEST_TAG") or "").strip()
+              path = f"releases/tags/{tag}" if tag else "releases/latest"
+              req  = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/{path}",
+                  headers={"User-Agent": "tg-release",
+                           "Authorization": f"Bearer {gh}",
+                           "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  rel = json.load(r)
+
+          name   = (rel.get("name") or rel["tag_name"]).strip()
+          body   = rel.get("body") or ""
+          assets = sorted(rel.get("assets", []), key=lambda a: -a["size"])
+
+          def md_to_tg(md):
+              text  = md.replace("\r\n", "\n").replace("\r", "\n")
+              codes = []
+              def stash(m):
+                  codes.append(m.group(1))
+                  return f"\x00{len(codes)-1}\x00"
+              text = re.sub(r"`([^`\n]+)`", stash, text)
+              text = html.escape(text, quote=False)
+              text = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r'<a href="\2">\1</a>', text)
+              text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+              text = re.sub(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", text)
+              out = []
+              for line in text.split("\n"):
+                  s = line.strip()
+                  if re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", s):
+                      out.append(RULE); continue
+                  m = re.match(r"^#{1,6}\s+(.*)$", s)
+                  if m:
+                      out.append(f"<b>{m.group(1)}</b>"); continue
+                  m = re.match(r"^[-*+]\s+(.*)$", s)
+                  if m:
+                      out.append("• " + m.group(1)); continue
+                  if s.startswith("&gt;"):
+                      out.append("<blockquote>" + s[4:].strip() + "</blockquote>"); continue
+                  out.append(line)
+              text = re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+              text = re.sub("\x00(\d+)\x00",
+                            lambda m: "<code>" + html.escape(codes[int(m.group(1))], quote=False) + "</code>",
+                            text)
+              return text.strip()
+
+          msg = f"<b>{html.escape(name)}</b>\n\n{md_to_tg(body)}".strip()
+
+          big = [a for a in assets if a["size"] > LIMIT]
+          if big:
+              msg += "\n\n" + RULE + "\n<b>Файлы</b>"
+              for a in big:
+                  msg += (f'\n• <a href="{a["browser_download_url"]}">{html.escape(a["name"])}</a>'
+                          f' — {a["size"] / 1048576:.1f} МБ')
 
           def send(method, payload):
               req = urllib.request.Request(
                   api + "/" + method,
                   data=json.dumps(payload).encode(),
                   headers={"Content-Type": "application/json"})
-              with urllib.request.urlopen(req, timeout=180) as r:
+              with urllib.request.urlopen(req, timeout=300) as r:
                   res = json.load(r)
               if not res.get("ok"):
                   raise RuntimeError(res)
 
-          head = title if title == tag else f"{title} ({tag})"
-          text = "\n\n".join(p for p in (head, body, url) if p)
+          parts, cur = [], ""
+          for line in msg.split("\n"):
+              if cur and len(cur) + len(line) + 1 > 3900:
+                  parts.append(cur); cur = line
+              else:
+                  cur = f"{cur}\n{line}" if cur else line
+          if cur:
+              parts.append(cur)
 
-          for i in range(0, len(text), 4000):
-              send("sendMessage", {"chat_id": chat,
-                                   "text": text[i:i + 4000],
+          for p in parts:
+              send("sendMessage", {"chat_id": chat, "text": p,
+                                   "parse_mode": "HTML",
                                    "disable_web_page_preview": True})
-          print("текст отправлен")
+          print(f"текст отправлен ({len(parts)} сообщ.)")
 
-          for n, a in enumerate(rel.get("assets", [])):
+          for n, a in enumerate(assets):
               fname, size, link = a["name"], a["size"], a["browser_download_url"]
-              if size > 50 * 1024 * 1024:
-                  send("sendMessage", {
-                      "chat_id": chat,
-                      "text": f"{fname} — {size / 1048576:.0f} МБ, больше лимита Telegram.\nСкачать: {link}",
-                      "disable_web_page_preview": True})
-                  print("файл слишком большой, отправлена ссылка:", fname)
+              if size > LIMIT:
+                  print(f"ссылка в тексте: {fname} ({size / 1048576:.1f} МБ)")
                   continue
-
               local = f"asset_{n}"
               subprocess.run(["curl", "-sSL", "--fail", "-o", local, link], check=True)
+              cap = f"{name}\n{fname} · {size / 1048576:.1f} МБ"[:1024]
               out = subprocess.run(
                   ["curl", "-sS", "--fail",
                    "-F", f"chat_id={chat}",
-                   "-F", f"caption={tag} — {fname}",
+                   "-F", f"caption={cap}",
                    "-F", f"document=@{local};filename={fname}",
                    api + "/sendDocument"],
                   capture_output=True, text=True, check=True).stdout
