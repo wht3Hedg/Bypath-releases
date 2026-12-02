@@ -12,7 +12,7 @@ All releases: [Releases](../../releases)
 ## Features
 
 - VLESS (REALITY / TLS), Trojan, Shadowsocks, Hysteria2; subscription links.
-- Per-app and per-site routing, ready-made domain sets, ad blocking.
+- Per-app and per-site routing, ad blocking.
 - Automatic fallback between profiles and servers.
 - Selected apps are cut off if the server connection drops; DNS follows the routing rules.
 - Self-check and a live connection log.
