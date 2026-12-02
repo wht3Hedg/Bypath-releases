@@ -1,0 +1,71 @@
+name: Release to Telegram
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post text and files to channel
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          RELEASE: ${{ toJSON(github.event.release) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+
+          token = os.environ["TG_BOT_TOKEN"]
+          chat  = os.environ["TG_CHAT_ID"]
+          rel   = json.loads(os.environ["RELEASE"])
+          api   = f"https://api.telegram.org/bot{token}"
+
+          tag   = rel["tag_name"]
+          title = (rel.get("name") or tag).strip()
+          body  = (rel.get("body") or "").strip()
+          url   = rel["html_url"]
+
+          def send(method, payload):
+              req = urllib.request.Request(
+                  api + "/" + method,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=180) as r:
+                  res = json.load(r)
+              if not res.get("ok"):
+                  raise RuntimeError(res)
+
+          head = title if title == tag else f"{title} ({tag})"
+          text = "\n\n".join(p for p in (head, body, url) if p)
+
+          for i in range(0, len(text), 4000):
+              send("sendMessage", {"chat_id": chat,
+                                   "text": text[i:i + 4000],
+                                   "disable_web_page_preview": True})
+          print("текст отправлен")
+
+          for n, a in enumerate(rel.get("assets", [])):
+              fname, size, link = a["name"], a["size"], a["browser_download_url"]
+              if size > 50 * 1024 * 1024:
+                  send("sendMessage", {
+                      "chat_id": chat,
+                      "text": f"{fname} — {size / 1048576:.0f} МБ, больше лимита Telegram.\nСкачать: {link}",
+                      "disable_web_page_preview": True})
+                  print("файл слишком большой, отправлена ссылка:", fname)
+                  continue
+
+              local = f"asset_{n}"
+              subprocess.run(["curl", "-sSL", "--fail", "-o", local, link], check=True)
+              out = subprocess.run(
+                  ["curl", "-sS", "--fail",
+                   "-F", f"chat_id={chat}",
+                   "-F", f"caption={tag} — {fname}",
+                   "-F", f"document=@{local};filename={fname}",
+                   api + "/sendDocument"],
+                  capture_output=True, text=True, check=True).stdout
+              if not json.loads(out).get("ok"):
+                  raise RuntimeError(out)
+              print("файл отправлен:", fname)
+          PY
