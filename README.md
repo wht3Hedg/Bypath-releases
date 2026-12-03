@@ -4,8 +4,8 @@ A client for Windows and Android built on [Xray-core](https://github.com/XTLS/Xr
 
 |  Platform  |  Version  | Download |
 |------------|-----------|----------|
-| Windows 10+, x64 | 2.0.1 | [Bypath-2.0.1.msi](../../releases/tag/v2.0.1) |
-| Android 8.0+, arm64 | 2.0.1 | [Bypath-2.0.1.apk](../../releases/tag/android-v2.0.1) |
+| Windows 10+, x64 | 2.0.2 | [Bypath-2.0.2.msi](../../releases/tag/v2.0.2) |
+| Android 8.0+, arm64 | 2.0.2 | [Bypath-2.0.2.apk](../../releases/tag/android-v2.0.2) |
 
 All releases: [Releases](../../releases)
 
