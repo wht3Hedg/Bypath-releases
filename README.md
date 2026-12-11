@@ -33,12 +33,6 @@ No telemetry, no accounts. Links and subscriptions are stored only on your devic
 If the `Hash` value does not match, do not install.
 3. Run the installer. It is not code-signed, so SmartScreen may warn you: "More info" → "Run anyway".
 
-### Android
-
-1. Download `Bypath-<version>.apk` from the [Android release](../../releases/tag/android-v2.1.1).
-2. Verify the checksum against the one in the release notes (the same `Get-FileHash` command works for the APK).
-3. Open the APK on the phone and allow installation from unknown sources when asked. For protection against the system killing the app, enable "Always-on VPN" in the phone settings.
-
 ## Disclaimer
 
 Bypath is a client application only. It does not include any servers and does not offer server access or any paid services. Users are responsible for obtaining or setting up their own servers and for complying with the laws applicable in their jurisdiction when using the app.
